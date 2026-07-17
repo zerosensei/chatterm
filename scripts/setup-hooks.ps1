@@ -26,6 +26,7 @@ LOG  = os.path.join(APPDATA, "chatterm", "hook.log")
 SID  = os.environ.get("CHATTERM_SESSION_ID", "unknown")
 
 try:
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     raw = sys.stdin.read()
     d = json.loads(raw) if raw.strip() else {}
 except Exception:
@@ -50,12 +51,12 @@ def emit(kind, body):
                          ensure_ascii=False)
     ts = datetime.datetime.now().strftime("%H:%M:%S")
     try:
-        with open(LOG, "a") as f:
+        with open(LOG, "a", encoding="utf-8", errors="replace") as f:
             f.write(f"{ts} {payload}\n")
     except OSError:
         pass
     try:
-        with open(PIPE, "w") as f:
+        with open(PIPE, "w", encoding="utf-8", errors="replace") as f:
             f.write(payload + "\n")
     except OSError:
         return  # no reader / pipe missing
