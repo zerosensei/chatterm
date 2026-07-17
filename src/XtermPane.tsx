@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { invoke } from "@tauri-apps/api/core";
@@ -137,7 +137,6 @@ interface Props {
 
 export default function XtermPane({ sessionId }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number; hasSel: boolean } | null>(null);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -228,82 +227,20 @@ export default function XtermPane({ sessionId }: Props) {
     <div
       ref={containerRef}
       onContextMenu={(e) => {
-        // Native context menu can't read xterm's selection, so show our own.
+        // Windows Terminal convention: right-click copies if there's a
+        // selection (clearing it for feedback), pastes otherwise.
         e.preventDefault();
         const term = termCache.get(sessionId)?.term;
-        setMenu({ x: e.clientX, y: e.clientY, hasSel: !!term?.hasSelection() });
+        if (!term) return;
+        if (term.hasSelection()) {
+          copyToClipboard(term.getSelection());
+          term.clearSelection();
+        } else {
+          pasteFromClipboard(term);
+        }
       }}
       style={{ width: "100%", height: "100%", overflow: "hidden" }}
-    >
-      {menu && (
-        <TermContextMenu
-          x={menu.x}
-          y={menu.y}
-          hasSel={menu.hasSel}
-          onCopy={() => {
-            const term = termCache.get(sessionId)?.term;
-            if (term?.hasSelection()) copyToClipboard(term.getSelection());
-            setMenu(null);
-          }}
-          onPaste={() => {
-            const term = termCache.get(sessionId)?.term;
-            if (term) pasteFromClipboard(term);
-            setMenu(null);
-          }}
-          onClose={() => setMenu(null)}
-        />
-      )}
-    </div>
-  );
-}
-
-function TermContextMenu({ x, y, hasSel, onCopy, onPaste, onClose }: {
-  x: number; y: number; hasSel: boolean;
-  onCopy: () => void; onPaste: () => void; onClose: () => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    // Capture phase so a click anywhere (including inside xterm) is caught
-    // before xterm can swallow it. Ignore clicks landing on the menu itself so
-    // the item's onClick still runs.
-    const close = (e: MouseEvent) => {
-      if (ref.current?.contains(e.target as Node)) return;
-      onClose();
-    };
-    window.addEventListener("mousedown", close, true);
-    window.addEventListener("blur", onClose);
-    return () => {
-      window.removeEventListener("mousedown", close, true);
-      window.removeEventListener("blur", onClose);
-    };
-  }, [onClose]);
-
-  const item: React.CSSProperties = {
-    padding: "5px 14px", fontSize: 13, cursor: "pointer", whiteSpace: "nowrap",
-    color: "var(--text)", fontFamily: "inherit",
-  };
-  return (
-    <div
-      ref={ref}
-      style={{
-        position: "fixed", left: x, top: y, zIndex: 1000, minWidth: 120,
-        background: "var(--panel-bg)", border: "1px solid var(--border-strong)",
-        borderRadius: 6, padding: "4px 0", boxShadow: "0 4px 16px rgba(0,0,0,0.35)",
-      }}
-    >
-      <div
-        style={{ ...item, opacity: hasSel ? 1 : 0.4, cursor: hasSel ? "pointer" : "default" }}
-        onMouseEnter={(e) => { if (hasSel) e.currentTarget.style.background = "var(--sidebar-hover)"; }}
-        onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
-        onClick={() => hasSel && onCopy()}
-      >Copy</div>
-      <div
-        style={item}
-        onMouseEnter={(e) => { e.currentTarget.style.background = "var(--sidebar-hover)"; }}
-        onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
-        onClick={onPaste}
-      >Paste</div>
-    </div>
+    />
   );
 }
 
