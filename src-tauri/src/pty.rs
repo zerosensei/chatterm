@@ -713,7 +713,18 @@ fn extract_osc7(data: &str) -> Option<(String, String)> {
     // (e.g. rapid `cd` commands), we pick the last (most recent) one.
     let start = data.rfind(marker)? + marker.len();
     let rest = &data[start..];
-    let end = rest.find('\x07').or_else(|| rest.find("\x1b\\"))?;
+    // Find the NEAREST terminator — either BEL (\x07) or ST (\x1b\\).
+    // The previous `find('\x07').or_else(find("\x1b\\"))` picked BEL even
+    // when an ST appeared earlier, accidentally swallowing later sequences
+    // (clear-screen, prompt text, OSC 0 title) into the cwd path.
+    let bel = rest.find('\x07');
+    let st = rest.find("\x1b\\");
+    let end = match (bel, st) {
+        (Some(b), Some(s)) => b.min(s),
+        (Some(b), None) => b,
+        (None, Some(s)) => s,
+        (None, None) => return None,
+    };
     let payload = &rest[..end];
     let slash = payload.find('/')?;
     let host = percent_decode(&payload[..slash]);
