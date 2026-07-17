@@ -718,6 +718,15 @@ fn extract_osc7(data: &str) -> Option<(String, String)> {
     let slash = payload.find('/')?;
     let host = percent_decode(&payload[..slash]);
     let path = percent_decode(&payload[slash..]);
+    // PowerShell's injected prompt emits "file://HOST/E:/path" — after the
+    // host split, path is "/E:/path". Strip the leading slash when it's
+    // followed by a Windows drive letter so the cwd becomes a valid "E:/path"
+    // for spawn (otherwise PowerShell rejects it and falls back to home).
+    let path = if path.len() >= 3 && path.starts_with('/') && path.as_bytes()[2] == b':' {
+        path[1..].to_string()
+    } else {
+        path
+    };
     // Basic path validation: reject traversal attempts (e.g. /../../../etc)
     if path.split('/').any(|seg| seg == "..") {
         return None;
@@ -1342,11 +1351,12 @@ mod pty_tests {
 
     #[test]
     fn osc7_windows_forward_slash() {
-        // PowerShell OSC 7 injection sends forward slashes
+        // PowerShell OSC 7 injection sends "file://HOST/E:/path"; the leading
+        // slash before the drive letter is stripped so cwd is a valid path.
         let data = "\x1b]7;file://DESKTOP-ABC/C:/Users/foo\x07";
         let (host, path) = extract_osc7(data).unwrap();
         assert_eq!(host, "DESKTOP-ABC");
-        assert_eq!(path, "/C:/Users/foo");
+        assert_eq!(path, "C:/Users/foo");
     }
 
     #[test]
