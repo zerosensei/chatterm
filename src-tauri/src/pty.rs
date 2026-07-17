@@ -116,7 +116,7 @@ impl PtyManager {
                     // If $PROFILE redefines prompt after this, OSC 7 is lost —
                     // but the OSC 0 title fallback (extract_windows_path_from_title)
                     // still provides CWD tracking for pwsh 7+ which sets title.
-                    r#"function prompt { $p = $PWD.Path -replace '\\','/'; [Console]::Write($([char]27) + "]7;file://" + $env:COMPUTERNAME + "/" + $p + $([char]27) + "\"); return "PS $($PWD.Path)> " }"#,
+                    r#"function prompt { $p = $PWD.ProviderPath -replace '\\','/'; [Console]::Write($([char]27) + "]7;file://" + $env:COMPUTERNAME + "/" + $p + $([char]27) + "\"); return "PS $($PWD.Path)> " }"#,
                 ]);
             }
         }
@@ -735,6 +735,13 @@ fn extract_osc7(data: &str) -> Option<(String, String)> {
     // for spawn (otherwise PowerShell rejects it and falls back to home).
     let path = if path.len() >= 3 && path.starts_with('/') && path.as_bytes()[2] == b':' {
         path[1..].to_string()
+    } else if cfg!(windows) && path.starts_with("//") {
+        // UNC path: PowerShell's ProviderPath returns "\\server\share\foo"
+        // for PSDrive locations like
+        // "Microsoft.PowerShell.Core\FileSystem::\\server\share\foo", and
+        // our OSC 7 injection slashes backslashes to "/" for the file://
+        // URL. Flip them back here so the cwd round-trips through spawn.
+        path.replace('/', "\\")
     } else {
         path
     };
