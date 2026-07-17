@@ -1166,9 +1166,19 @@ fn extract_windows_path_from_title(title: &str) -> Option<String> {
             .position(|&c| c == b'>')
             .unwrap_or(bytes.len());
         let path = stripped[..path_end].trim().trim_end_matches('\\');
-        if !path.is_empty() {
-            return Some(path.to_string());
+        // ConPTY's default window title is the launcher exe path (e.g.
+        // "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe") before
+        // the shell sets its own title. Reject paths ending in common
+        // executable suffixes so we don't store the exe as cwd.
+        let lower = path.to_ascii_lowercase();
+        if path.is_empty()
+            || lower.ends_with(".exe")
+            || lower.ends_with(".dll")
+            || lower.ends_with(".com")
+        {
+            return None;
         }
+        return Some(path.to_string());
     }
     None
 }
