@@ -92,12 +92,18 @@ function getOrCreate(sessionId: string): { term: Terminal; fit: FitAddon } {
   });
 
   // Keyboard → PTY
+  // Only clear notifiedIdle on Enter when the user actually typed something
+  // since the last Enter — bare Enter (blank line) shouldn't unlock the next
+  // idle bump, otherwise just hitting Enter and switching tabs would produce
+  // a spurious unread notification.
+  let sawInputSinceEnter = false;
   term.onData((data) => {
-    // Only Enter (\r) clears the "already notified" flag — it signals a new
-    // command submitted. Other keystrokes (Backspace, arrows, Ctrl+C abort)
-    // don't, since they don't necessarily start a fresh command and would
-    // otherwise let prompt redraws re-notify on every tab switch.
-    if (data === "\r") notifiedIdle[sessionId] = false;
+    if (data === "\r") {
+      if (sawInputSinceEnter) notifiedIdle[sessionId] = false;
+      sawInputSinceEnter = false;
+    } else {
+      sawInputSinceEnter = true;
+    }
     invoke("write_session", { id: sessionId, data });
   });
 

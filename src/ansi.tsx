@@ -94,7 +94,7 @@ function styleToCSS(s: Style): React.CSSProperties | undefined {
 }
 
 // Regex: match CSI sequences \033[ ... m  and OSC sequences \033] ... \007
-const ANSI_RE = /\x1b\[([0-9;]*)([a-zA-Z])|\x1b\][^\x07]*\x07|\x1b[()][AB012]/g;
+const ANSI_RE = /\x1b\[([0-9;]*)([a-zA-Z])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][AB012]/g;
 
 /**
  * Parse a string with ANSI escape sequences into React elements.

@@ -126,6 +126,10 @@ export default function App() {
           sessionCounter = maxIdx;
           setSessions(restored);
           setActiveId(restored[0]?.id || null);
+          // Suppress unread for the initial OSC 7 / prompt output that every
+          // shell emits on startup — only Enter (XtermPane.onData) clears
+          // notifiedIdle, allowing the next real command completion to bump.
+          for (const s of restored) notifiedIdle[s.id] = true;
 
           // Only create the active (first) session immediately; others are
           // created lazily when the user switches to them. This avoids
@@ -330,7 +334,8 @@ export default function App() {
         // double-invokes the updater in dev, and the second call would
         // see notifiedIdle=true, return bump=false, and clobber unread.
         // The flag is set in the [sessions] useEffect below.
-        const bump = s.kind !== "agent" && !notifiedIdle[s.id];
+        const isActive = s.id === activeIdRef.current;
+        const bump = !isActive && s.kind !== "agent" && !notifiedIdle[s.id];
         return {
           ...s,
           status: "idle" as const,
@@ -344,6 +349,9 @@ export default function App() {
 
   const createSession = useCallback(async (name: string, command?: string) => {
     const session = makeSession(name);
+    // Suppress unread for the initial OSC 7 / prompt output — same rationale
+    // as the restore branch above.
+    notifiedIdle[session.id] = true;
     session._command = command || null;
     createdPtys.current.add(session.id);
     setSessions(prev => { const next = [...prev, session]; persistSessions(next); return next; });
