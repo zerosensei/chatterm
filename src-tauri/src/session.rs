@@ -14,6 +14,8 @@ pub struct SessionMeta {
     #[serde(default)]
     pub pre_ssh_name: Option<String>, // original session name before SSH switch
     pub pinned: bool,
+    #[serde(default)]
+    pub tags: Vec<String>,       // user-assigned tags for sidebar grouping
 }
 
 fn meta_path() -> PathBuf {

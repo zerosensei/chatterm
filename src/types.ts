@@ -43,6 +43,9 @@ export interface Session {
   unread: number;
   pinned: boolean;
   muted: boolean;
+  // User-assigned tags for sidebar grouping. Set via rename syntax
+  // "name #tag1 #tag2"; empty array means show in the default Recent list.
+  tags: string[];
   lastActive: number;
   lastPreview: string;
   lastSender?: string;

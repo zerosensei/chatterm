@@ -320,7 +320,16 @@ function SessionRow({ session: s, active, onClick, onPin, onRename, onKill, onRe
   const [hover, setHover] = React.useState(false);
   const composing = React.useRef(false);
   return (
-    <div onClick={onClick} onDoubleClick={(e) => { e.stopPropagation(); setEditing(true); setEditName(s.short); }}
+    <div onClick={onClick} onDoubleClick={(e) => {
+      e.stopPropagation();
+      setEditing(true);
+      // Seed the editor with name + tags so the user sees the full string
+      // and doesn't accidentally strip tags by submitting the bare name.
+      const tagSuffix = s.tags && s.tags.length > 0
+        ? " " + s.tags.map(t => "#" + t).join(" ")
+        : "";
+      setEditName(s.short + tagSuffix);
+    }}
       style={{
       display: "flex", gap: 10, alignItems: "flex-start",
       padding: "var(--density-row-y) 12px", marginBottom: "var(--density-row-gap)",
@@ -411,9 +420,11 @@ function SessionRow({ session: s, active, onClick, onPin, onRename, onKill, onRe
   );
 }
 
-const SectionLabel = ({ children }: { children: React.ReactNode }) => (
-  <div className="no-select" style={{
+const SectionLabel = ({ children, onClick }: { children: React.ReactNode; onClick?: () => void }) => (
+  <div className="no-select" onClick={onClick} style={{
     padding: "10px 14px 6px", fontSize: 10, letterSpacing: 0.8, fontWeight: 600, color: "var(--text-mute)",
+    cursor: onClick ? "pointer" : "default",
+    display: "flex", alignItems: "center", gap: 4,
   }}>{children}</div>
 );
 
@@ -438,8 +449,32 @@ export default function Sidebar({ sessions, activeId, onSelect, onNew, onSearch,
   // dark (nudge to light). Re-renders whenever a new theme is applied.
   const [isLight, setIsLight] = React.useState(() => !!getCurrentTheme().isLight);
   React.useEffect(() => subscribeTheme(t => setIsLight(!!t.isLight)), []);
+  const [collapsedTags, setCollapsedTags] = React.useState<Set<string>>(new Set());
+  const toggleTag = (tag: string) => {
+    setCollapsedTags(prev => {
+      const next = new Set(prev);
+      if (next.has(tag)) next.delete(tag); else next.add(tag);
+      return next;
+    });
+  };
   const pinned = sessions.filter(s => s.pinned);
-  const recent = sessions.filter(s => !s.pinned).sort((a, b) => b.lastActive - a.lastActive);
+  const nonPinned = sessions.filter(s => !s.pinned);
+  // Sessions with tags, grouped by tag (a session with N tags appears in N groups).
+  const tagGroups: { tag: string; sessions: Session[] }[] = [];
+  const taggedIds = new Set<string>();
+  for (const s of nonPinned) {
+    if (s.tags && s.tags.length > 0) {
+      taggedIds.add(s.id);
+      for (const tag of s.tags) {
+        let g = tagGroups.find(g => g.tag === tag);
+        if (!g) { g = { tag, sessions: [] }; tagGroups.push(g); }
+        g.sessions.push(s);
+      }
+    }
+  }
+  tagGroups.sort((a, b) => a.tag.localeCompare(b.tag));
+  for (const g of tagGroups) g.sessions.sort((a, b) => b.lastActive - a.lastActive);
+  const recent = nonPinned.filter(s => !taggedIds.has(s.id)).sort((a, b) => b.lastActive - a.lastActive);
   const totalUnread = sessions.reduce((a, s) => a + (s.muted ? 0 : s.unread), 0);
 
   const fil = (arr: Session[]) => {
@@ -536,9 +571,18 @@ export default function Sidebar({ sessions, activeId, onSelect, onNew, onSearch,
           <><SectionLabel>PINNED</SectionLabel>
           {fil(pinned).map(s => <SessionRow key={s.id} session={s} active={s.id === activeId} onClick={() => onSelect(s.id)} onPin={() => onPin(s.id)} onRename={(name) => onRename(s.id, name)} onKill={() => onKill(s.id)} onResume={s.kind === "agent" && s.status === "idle" ? () => onResume(s.id) : undefined} />)}</>
         )}
+        {tagGroups.map(g => fil(g.sessions).length > 0 && (
+          <React.Fragment key={g.tag}>
+            <SectionLabel onClick={() => toggleTag(g.tag)}>
+              <span style={{ fontFamily: "monospace", fontSize: 9 }}>{collapsedTags.has(g.tag) ? "▶" : "▼"}</span>
+              #{g.tag}
+            </SectionLabel>
+            {!collapsedTags.has(g.tag) && fil(g.sessions).map(s => <SessionRow key={s.id + ":" + g.tag} session={s} active={s.id === activeId} onClick={() => onSelect(s.id)} onPin={() => onPin(s.id)} onRename={(name) => onRename(s.id, name)} onKill={() => onKill(s.id)} onResume={s.kind === "agent" && s.status === "idle" ? () => onResume(s.id) : undefined} />)}
+          </React.Fragment>
+        ))}
         <SectionLabel>RECENT</SectionLabel>
         {fil(recent).map(s => <SessionRow key={s.id} session={s} active={s.id === activeId} onClick={() => onSelect(s.id)} onPin={() => onPin(s.id)} onRename={(name) => onRename(s.id, name)} onKill={() => onKill(s.id)} onResume={s.kind === "agent" && s.status === "idle" ? () => onResume(s.id) : undefined} />)}
-        {fil(recent).length === 0 && fil(pinned).length === 0 && (
+        {fil(recent).length === 0 && fil(pinned).length === 0 && tagGroups.length === 0 && (
           <div style={{ padding: "40px 20px", textAlign: "center", color: "var(--text-mute)", fontSize: 12 }}>
             {sessions.length === 0 ? "No sessions yet. Press + to create one." : "No sessions match this filter."}
           </div>

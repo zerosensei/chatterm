@@ -32,7 +32,7 @@ const headerBtn: React.CSSProperties = {
   display: "flex", alignItems: "center", justifyContent: "center",
 };
 
-interface SessionMeta { id: string; name: string; kind: string; agent: string | null; command: string | null; cwd: string | null; host: string | null; pre_ssh_name: string | null; pinned: boolean; }
+interface SessionMeta { id: string; name: string; kind: string; agent: string | null; command: string | null; cwd: string | null; host: string | null; pre_ssh_name: string | null; pinned: boolean; tags: string[]; }
 
 function makeSession(name: string): Session {
   const idx = sessionCounter++;
@@ -41,7 +41,7 @@ function makeSession(name: string): Session {
     avatar: { mono: "SH", color: AVATAR_COLORS[idx % AVATAR_COLORS.length] },
     status: "idle", unread: 0, pinned: false, muted: false,
     lastActive: Date.now(), lastPreview: "", lines: [],
-    cwd: "~",
+    cwd: "~", tags: [],
   };
 }
 
@@ -82,7 +82,7 @@ export default function App() {
       id: s.id, name: s.name, kind: s.kind, agent: s._agent || null,
       command: s._command || null, cwd: s.cwd || null,
       host: s.host || null, pre_ssh_name: s._preSSH?.name || null,
-      pinned: s.pinned,
+      pinned: s.pinned, tags: s.tags,
     }));
     invoke("save_sessions", { sessions: metas }).catch(() => {});
   }, []);
@@ -116,6 +116,7 @@ export default function App() {
               status: "idle" as const, unread: 0, pinned: m.pinned, muted: false,
               lastActive: Date.now(), lastPreview: "", lines: [],
               cwd: wasSsh ? "~" : (m.cwd || "~"),
+              tags: m.tags || [],
               _agent: m.agent, _command: m.command,
               _preSSH: m.pre_ssh_name
                 ? { name: m.pre_ssh_name, short: m.pre_ssh_name, avatarMono: "SH", avatarColor: shellColor }
@@ -425,7 +426,11 @@ export default function App() {
 
   const handleSelect = (id: string) => {
     setActiveId(id);
-    setSessions(prev => prev.map(s => s.id === id ? { ...s, unread: 0 } : s));
+    // Clear unread + asking on click: unread because the user is now looking,
+    // asking because the red "!" prompt has served its purpose once they've
+    // switched back to the session (avoids the surprise face getting stuck
+    // if the agent's Stop hook never fires or ChatTerm is restarted).
+    setSessions(prev => prev.map(s => s.id === id ? { ...s, unread: 0, asking: false } : s));
     // Lazy PTY creation for restored sessions
     if (!createdPtys.current.has(id)) {
       createdPtys.current.add(id);
@@ -486,7 +491,20 @@ export default function App() {
         sessions={sessions} activeId={activeId} onSelect={handleSelect}
         onNew={handleNew} onSearch={() => setCmdkOpen(true)}
         onPin={(id) => setSessions(prev => { const next = prev.map(s => s.id === id ? { ...s, pinned: !s.pinned } : s); persistSessions(next); return next; })}
-        onRename={(id, name) => setSessions(prev => prev.map(s => s.id === id ? { ...s, short: name, name } : s))}
+        onRename={(id, name) => {
+          // Parse "#tag" syntax: "foo #bar #baz" → name="foo", tags=["bar","baz"]
+          const tags: string[] = [];
+          const stripped = name.replace(/(?:^|\s)#([\w-]+)/g, (_, tag) => {
+            tags.push(tag);
+            return "";
+          }).replace(/\s+/g, " ").trim();
+          setSessions(prev => prev.map(s => s.id === id ? {
+            ...s,
+            name: stripped || s.name,
+            short: stripped || s.short,
+            tags,
+          } : s));
+        }}
         onKill={(id) => {
           invoke("kill_session", { id }).catch(() => {});
           const sideId = sessionsRef.current.find(s => s.id === id)?.sidecarId;
