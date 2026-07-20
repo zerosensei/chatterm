@@ -4,7 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
-import { PtyOutput, isMenuMod } from "./types";
+import { PtyOutput, isMenuMod, notifiedIdle } from "./types";
 import { getCurrentTheme, toXtermTheme, subscribeTheme } from "./themes";
 
 // xterm paints its own selection overlay rather than a real DOM selection, so
@@ -93,6 +93,11 @@ function getOrCreate(sessionId: string): { term: Terminal; fit: FitAddon } {
 
   // Keyboard → PTY
   term.onData((data) => {
+    // Only Enter (\r) clears the "already notified" flag — it signals a new
+    // command submitted. Other keystrokes (Backspace, arrows, Ctrl+C abort)
+    // don't, since they don't necessarily start a fresh command and would
+    // otherwise let prompt redraws re-notify on every tab switch.
+    if (data === "\r") notifiedIdle[sessionId] = false;
     invoke("write_session", { id: sessionId, data });
   });
 

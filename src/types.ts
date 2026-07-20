@@ -102,4 +102,11 @@ export function truncate(s: string, n: number): string {
   return s.length > n ? s.slice(0, n - 1) + "…" : s;
 }
 
+// Per-session flag: true once we've bumped unread for the current idle spell
+// (command-completion notification). Reset to false on real user keyboard
+// input via XtermPane's onData hook, so a new command can notify again —
+// but stays true through prompt redraws / focus / resize-induced output,
+// preventing the same completed command from re-notifying on tab switches.
+export const notifiedIdle: Record<string, boolean> = {};
+
 // stripAnsi is in ansi.tsx

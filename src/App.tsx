@@ -6,7 +6,8 @@ import Sidebar from "./Sidebar";
 import XtermPane from "./XtermPane";
 import CmdK from "./CmdK";
 import { Ic } from "./Icons";
-import { Session, SessionKind, SplitDir, PtyOutput, AVATAR_COLORS, isMenuMod, MOD_KEY } from "./types";
+import { Session, SessionKind, SplitDir, PtyOutput, AVATAR_COLORS, isMenuMod, MOD_KEY, notifiedIdle } from "./types";
+import { stripAnsi } from "./ansi";
 import { loadSavedTheme, applyTheme, getAllThemes, getCurrentTheme, setCurrentTheme, addImportedTheme, TerminalTheme } from "./themes";
 import { getPersona, setPersona, subscribePersona, Persona } from "./persona";
 import "./App.css";
@@ -151,19 +152,40 @@ export default function App() {
   sessionsRef.current = sessions;
   activeIdRef.current = activeId;
 
+  // Mark sessions as notified after they bump unread. Done outside the
+  // setSessions updater so React strict mode's double-invocation of the
+  // updater doesn't corrupt the flag (updater must be pure).
+  useEffect(() => {
+    for (const s of sessions) {
+      if (s.unread > 0) notifiedIdle[s.id] = true;
+    }
+  }, [sessions]);
+
   // PTY output → treat any output as activity. `status === "running"` drives
   // the avatar pulse dot; the 3s idle timer below demotes back to idle. This
   // keeps the avatar signal rock-solid regardless of whether the vscreen
   // thinking regex matches.
   useEffect(() => {
     const unlisten = listen<PtyOutput>("pty-output", (event) => {
-      const { session_id } = event.payload;
+      const { session_id, data } = event.payload;
       lastOutputRef.current[session_id] = Date.now();
-      // Only trigger a re-render when the session actually flips idle → running.
       setSessions(prev => {
         const target = prev.find(s => s.id === session_id);
-        if (!target || target.status === "running") return prev;
-        return prev.map(s => s.id === session_id ? { ...s, status: "running" } : s);
+        if (!target) return prev;
+        const updates: Partial<Session> = {};
+        // Only flip status on the idle → running transition.
+        if (target.status !== "running") updates.status = "running";
+        // Non-agent sessions: rolling 120-char tail of stripped PTY output
+        // drives the sidebar preview, so you can see "Reply from..." or the
+        // last `ls` entries without switching to the session.
+        if (target.kind !== "agent") {
+          const stripped = stripAnsi(data);
+          if (stripped && stripped.trim()) {
+            updates.lastPreview = (target.lastPreview + stripped).slice(-120);
+          }
+        }
+        if (Object.keys(updates).length === 0) return prev;
+        return prev.map(s => s.id === session_id ? { ...s, ...updates } : s);
       });
     });
     return () => { unlisten.then(f => f()); };
@@ -295,10 +317,26 @@ export default function App() {
       const now = Date.now();
       setSessions(prev => prev.map(s => {
         const lastOut = lastOutputRef.current[s.id] || 0;
+        if (lastOut === 0) return s;  // never produced output, leave as-is
         const stale = now - lastOut > 3000;
         if (!stale) return s;
         if (s.status !== "running" && !s.thinking) return s;
-        return { ...s, status: "idle" as const, thinking: false };
+        // Always flip status to idle. Bump unread once per command — Enter
+        // (XtermPane.onData with "\r") clears notifiedIdle so a new command
+        // can notify; prompt redraws from resize/focus don't, so they don't
+        // re-notify. Front-ground sessions also bump: the red dot clears on
+        // tab switch back via handleSelect.
+        // NOTE: do NOT mutate notifiedIdle here — React strict mode
+        // double-invokes the updater in dev, and the second call would
+        // see notifiedIdle=true, return bump=false, and clobber unread.
+        // The flag is set in the [sessions] useEffect below.
+        const bump = s.kind !== "agent" && !notifiedIdle[s.id];
+        return {
+          ...s,
+          status: "idle" as const,
+          thinking: false,
+          unread: bump ? (s.unread || 0) + 1 : s.unread,
+        };
       }));
     }, 1000);
     return () => clearInterval(timer);
