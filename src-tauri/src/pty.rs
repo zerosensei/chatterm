@@ -127,7 +127,13 @@ impl PtyManager {
         cmd.env("HOME", &home);
         #[cfg(windows)]
         cmd.env("USERPROFILE", &home);
-        let work_dir = req.cwd.unwrap_or(&home);
+        // Windows process cwd cannot be a UNC path (CreateProcess accepts it
+        // but PowerShell/ConPTY fall back to home). Spawn in home and write a
+        // `cd <UNC>` to the PTY after spawn — cd / Set-Location handle UNC,
+        // and PowerShell represents it as a PSDrive which OSC 7 then reports
+        // via $PWD.ProviderPath.
+        let is_unc = req.cwd.is_some_and(|c| c.starts_with("\\\\"));
+        let work_dir: &str = if is_unc { &home } else { req.cwd.unwrap_or(&home) };
         cmd.cwd(work_dir);
         #[cfg(not(windows))]
         cmd.env("USER", whoami());
@@ -579,10 +585,22 @@ impl PtyManager {
             }
         });
 
-        let master_write = pair
+        let mut master_write = pair
             .master
             .take_writer()
             .map_err(|e| format!("Failed to take writer: {e}"))?;
+
+        // If cwd was UNC, send cd to the UNC path now. PowerShell buffers
+        // stdin during init and reads it once the prompt is ready, so the cd
+        // lands in the right place even though we write immediately.
+        if is_unc {
+            if let Some(cwd) = req.cwd {
+                let escaped = cwd.replace('\'', "''");
+                let cd_cmd = format!("cd '{escaped}'\r");
+                let _ = master_write.write_all(cd_cmd.as_bytes());
+                let _ = master_write.flush();
+            }
+        }
 
         let session = PtySession {
             master_write: Arc::new(Mutex::new(master_write)),
