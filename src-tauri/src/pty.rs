@@ -116,7 +116,7 @@ impl PtyManager {
                     // If $PROFILE redefines prompt after this, OSC 7 is lost —
                     // but the OSC 0 title fallback (extract_windows_path_from_title)
                     // still provides CWD tracking for pwsh 7+ which sets title.
-                    r#"function prompt { $p = $PWD.ProviderPath -replace '\\','/'; [Console]::Write($([char]27) + "]7;file://" + $env:COMPUTERNAME + "/" + $p + $([char]27) + "\"); return "PS $($PWD.Path)> " }"#,
+                    r#"function prompt { $p = $PWD.ProviderPath -replace '\\','/'; if (-not $p.StartsWith('/')) { $p = '/' + $p }; [Console]::Write($([char]27) + "]7;file://" + $env:COMPUTERNAME + $p + $([char]27) + "\"); return "PS $($PWD.Path)> " }"#,
                 ]);
             }
         }
