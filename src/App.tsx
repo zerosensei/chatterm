@@ -20,8 +20,6 @@ const AGENT_INFO: Record<string, { mono: string; color: string; name: string }> 
   kiro:   { mono: "KR", color: "var(--av-2)", name: "Kiro CLI" },
 };
 
-let sessionCounter = 0;
-
 // Square ghost button used across the session header for fullscreen / split /
 // orientation. Inlined here so the three buttons stay visually identical
 // without each repeating ~10 lines of style.
@@ -34,8 +32,7 @@ const headerBtn: React.CSSProperties = {
 
 interface SessionMeta { id: string; name: string; kind: string; agent: string | null; command: string | null; cwd: string | null; host: string | null; pre_ssh_name: string | null; pinned: boolean; tags: string[]; }
 
-function makeSession(name: string): Session {
-  const idx = sessionCounter++;
+function makeSession(name: string, idx: number): Session {
   return {
     id: `s${idx}`, name, short: name, kind: "shell",
     avatar: { mono: "SH", color: AVATAR_COLORS[idx % AVATAR_COLORS.length] },
@@ -124,8 +121,18 @@ export default function App() {
             };
             return sess;
           });
-          sessionCounter = maxIdx;
-          setSessions(restored);
+          // Deduplicate by id (keep first occurrence). Older sessions.json
+          // files may contain duplicates from a previous sessionCounter bug
+          // — duplicates cause React key collisions and misroute OSC 7 cwd
+          // updates to the wrong session.
+          const seenIds = new Set<string>();
+          const deduped = restored.filter(s => {
+            if (seenIds.has(s.id)) return false;
+            seenIds.add(s.id);
+            return true;
+          });
+          setSessions(deduped);
+          if (deduped.length < restored.length) persistSessions(deduped);
           setActiveId(restored[0]?.id || null);
           // Suppress unread for the initial OSC 7 / prompt output that every
           // shell emits on startup — only Enter (XtermPane.onData) clears
@@ -349,7 +356,14 @@ export default function App() {
   }, []);
 
   const createSession = useCallback(async (name: string, command?: string) => {
-    const session = makeSession(name);
+    // Pick the smallest unused sN id instead of relying on a module-level
+    // counter — HMR or app restart resets the counter to 0 and collides
+    // with restored session ids, which then misroutes OSC 7 cwd updates
+    // and PTY output to the wrong session.
+    let idx = 0;
+    const usedIds = new Set(sessionsRef.current.map(s => s.id));
+    while (usedIds.has(`s${idx}`)) idx++;
+    const session = makeSession(name, idx);
     // Suppress unread for the initial OSC 7 / prompt output — same rationale
     // as the restore branch above.
     notifiedIdle[session.id] = true;
