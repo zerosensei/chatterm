@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
@@ -37,14 +38,23 @@ async function pasteFromClipboard(term: Terminal) {
 }
 
 // Global cache: one Terminal instance per session, survives re-renders
-const termCache = new Map<string, { term: Terminal; fit: FitAddon; unlisten: UnlistenFn | null; unsubTheme: () => void }>();
+const termCache = new Map<string, { term: Terminal; fit: FitAddon; search: SearchAddon; unlisten: UnlistenFn | null; unsubTheme: () => void }>();
 
-function getOrCreate(sessionId: string): { term: Terminal; fit: FitAddon } {
+function getOrCreate(sessionId: string): { term: Terminal; fit: FitAddon; search: SearchAddon } {
   let entry = termCache.get(sessionId);
   if (entry) return entry;
 
+  // Scrollback is configurable via localStorage (chatterm-scrollback,
+  // default 1000) — set at term creation; xterm doesn't support changing
+  // it dynamically, so a change requires restarting the session.
+  let scrollback = 10000;
+  try {
+    const v = Number(localStorage.getItem("chatterm-scrollback"));
+    if (v > 0) scrollback = v;
+  } catch {}
   const term = new Terminal({
     fontSize: 14,
+    scrollback,
     // Nerd Font variants first so prompts with Powerline / devicon glyphs
     // render correctly when the user has a Nerd Font installed; plain mono
     // families after as fallback.
@@ -60,6 +70,8 @@ function getOrCreate(sessionId: string): { term: Terminal; fit: FitAddon } {
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
+  const search = new SearchAddon();
+  term.loadAddon(search);
 
   // Let the app's menu shortcuts (Cmd+X on macOS, Ctrl+Shift+X on Linux) pass
   // through to the global keydown handler. Bare Ctrl on Linux stays in xterm so
@@ -137,7 +149,7 @@ function getOrCreate(sessionId: string): { term: Terminal; fit: FitAddon } {
     term.options.theme = toXtermTheme(t);
   });
 
-  const newEntry = { term, fit, unlisten, unsubTheme };
+  const newEntry = { term, fit, search, unlisten, unsubTheme };
   termCache.set(sessionId, newEntry);
   return newEntry;
 }
@@ -148,12 +160,41 @@ interface Props {
 
 export default function XtermPane({ sessionId }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [search, setSearch] = useState<{ visible: boolean; query: string }>({ visible: false, query: "" });
+
+  // Ctrl+F toggles the search bar (capture phase so xterm's own keydown on
+  // the textarea doesn't get there first and forward Ctrl+F to the shell).
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && (e.key === "f" || e.key === "F")) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSearch(prev => ({ visible: true, query: prev.query }));
+      }
+    };
+    container.addEventListener("keydown", onKey, true);
+    return () => container.removeEventListener("keydown", onKey, true);
+  }, []);
+
+  // Refocus the terminal when the search bar closes.
+  useEffect(() => {
+    if (!search.visible) termCache.get(sessionId)?.term.focus();
+  }, [search.visible, sessionId]);
+
+  const doSearch = (dir: "next" | "prev") => {
+    const entry = termCache.get(sessionId);
+    if (!entry || !search.query) return;
+    if (dir === "next") entry.search.findNext(search.query);
+    else entry.search.findPrevious(search.query);
+  };
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
-    const { term, fit } = getOrCreate(sessionId);
+    const { term, fit, search: _search } = getOrCreate(sessionId);
 
     // Mount: attach to DOM
     if (!term.element) {
@@ -234,6 +275,10 @@ export default function XtermPane({ sessionId }: Props) {
     };
   }, [sessionId]);
 
+  const searchBtn: React.CSSProperties = {
+    background: "transparent", border: "none", color: "var(--text)",
+    cursor: "pointer", padding: "2px 6px", fontSize: 13, borderRadius: 3,
+  };
   return (
     <div
       ref={containerRef}
@@ -250,8 +295,38 @@ export default function XtermPane({ sessionId }: Props) {
           pasteFromClipboard(term);
         }
       }}
-      style={{ width: "100%", height: "100%", overflow: "hidden" }}
-    />
+      style={{ width: "100%", height: "100%", overflow: "hidden", position: "relative" }}
+    >
+      {search.visible && (
+        <div style={{
+          position: "absolute", top: 8, right: 8, zIndex: 100,
+          display: "flex", gap: 4, alignItems: "center",
+          background: "var(--panel-bg)", border: "1px solid var(--border-strong)",
+          borderRadius: 6, padding: 4, boxShadow: "0 2px 8px rgba(0,0,0,0.25)",
+        }}>
+          <input
+            value={search.query}
+            onChange={e => setSearch({ visible: true, query: e.target.value })}
+            onKeyDown={e => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                doSearch(e.shiftKey ? "prev" : "next");
+              }
+              if (e.key === "Escape") setSearch(prev => ({ visible: false, query: prev.query }));
+            }}
+            placeholder="Search..."
+            autoFocus
+            style={{
+              background: "transparent", border: "none", outline: "none",
+              color: "var(--text)", fontSize: 13, width: 180,
+            }}
+          />
+          <button onClick={() => doSearch("prev")} title="Previous (Shift+Enter)" style={searchBtn}>↑</button>
+          <button onClick={() => doSearch("next")} title="Next (Enter)" style={searchBtn}>↓</button>
+          <button onClick={() => setSearch(prev => ({ visible: false, query: prev.query }))} title="Close (Esc)" style={searchBtn}>×</button>
+        </div>
+      )}
+    </div>
   );
 }
 
