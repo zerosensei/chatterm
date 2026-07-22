@@ -5,7 +5,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
-import { PtyOutput, isMenuMod, notifiedIdle } from "./types";
+import { PtyOutput, isMenuMod, notifiedIdle, IS_MAC } from "./types";
 import { getCurrentTheme, toXtermTheme, subscribeTheme } from "./themes";
 
 // xterm paints its own selection overlay rather than a real DOM selection, so
@@ -28,12 +28,33 @@ async function copyToClipboard(text: string) {
   }
 }
 
-async function pasteFromClipboard(term: Terminal) {
+async function pasteFromClipboard(term: Terminal, sessionId: string) {
   try {
     const text = await navigator.clipboard.readText();
-    // term.paste respects bracketed-paste mode so a multi-line paste doesn't
-    // run prematurely in the shell.
-    if (text) term.paste(text);
+    if (!text) return;
+    // Write directly to the PTY in chunks, awaiting each invoke. Going
+    // through term.paste → onData → invoke drops characters on large
+    // pastes because onData's invoke is fire-and-forget — chunks queue
+    // up in the webview and the shell can't drain them in order, so
+    // different chars vanish each time. Direct awaited writes serialize
+    // the chunks.
+    //
+    // Caveat: this bypasses xterm's bracketed-paste wrapping. PowerShell
+    // doesn't enable bracketed paste by default so this is fine; bash with
+    // bracketed paste enabled will execute multi-line pastes immediately.
+    term;
+    // 512-byte chunks with 30ms gaps — smaller than before because large
+    // pastes (>5KB) still dropped characters with 2KB chunks: PowerShell's
+    // PSReadLine couldn't drain its end of the ConPTY input pipe fast
+    // enough by the third chunk.
+    const CHUNK = 512;
+    for (let i = 0; i < text.length; i += CHUNK) {
+      await invoke("write_session", { id: sessionId, data: text.slice(i, i + CHUNK) });
+      if (i + CHUNK < text.length) {
+        await new Promise(r => setTimeout(r, 30));
+      }
+    }
+    void term;
   } catch { /* clipboard read blocked or empty */ }
 }
 
@@ -87,6 +108,26 @@ function getOrCreate(sessionId: string): { term: Terminal; fit: FitAddon; search
       // double-paste, since returning false doesn't preventDefault.
       if (e.type === "keydown" && k === "c") {
         if (term.hasSelection()) copyToClipboard(term.getSelection());
+        return false;
+      }
+    }
+    // Ctrl+C / Ctrl+V (no Shift) on Windows/Linux. macOS keeps Cmd+C/V.
+    // preventDefault is critical: Chromium's default Ctrl+C copies the
+    // hidden textarea's (empty) selection — clobbering what we just wrote —
+    // and the default Ctrl+V would fire xterm's paste handler on top of
+    // our own, double-pasting. Returning false alone doesn't preventDefault
+    // in xterm's attachCustomKeyEventHandler.
+    if (!IS_MAC && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && e.type === "keydown") {
+      const k = e.key.toLowerCase();
+      if (k === "c" && term.hasSelection()) {
+        copyToClipboard(term.getSelection());
+        term.clearSelection();
+        e.preventDefault();
+        return false;
+      }
+      if (k === "v") {
+        pasteFromClipboard(term, sessionId);
+        e.preventDefault();
         return false;
       }
     }
@@ -292,7 +333,7 @@ export default function XtermPane({ sessionId }: Props) {
           copyToClipboard(term.getSelection());
           term.clearSelection();
         } else {
-          pasteFromClipboard(term);
+          pasteFromClipboard(term, sessionId);
         }
       }}
       style={{ width: "100%", height: "100%", overflow: "hidden", position: "relative" }}
