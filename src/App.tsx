@@ -259,7 +259,14 @@ export default function App() {
               updates.avatar = { mono: "SS", color: "var(--av-5)" };
             }
           } else {
-            updates.cwd = metaCwd;
+            // Protect a persisted UNC cwd from being clobbered by a non-UNC
+            // OSC 7. The UNC spawn path (Rust writes `cd <UNC>` after spawn)
+            // is best-effort — if the samba share is unreachable, PowerShell
+            // silently stays in home and emits home OSC 7 forever; without
+            // this guard the sidebar would lose the UNC and never offer a retry.
+            const sIsUnc = /^\\\\/.test(s.cwd || "") || /^\/\//.test(s.cwd || "");
+            const metaIsUnc = /^\\\\/.test(metaCwd) || /^\/\//.test(metaCwd);
+            if (!(sIsUnc && !metaIsUnc)) updates.cwd = metaCwd;
             // Revert to shell if was SSH but now local
             if (s.kind === "ssh") {
               const snap = s._preSSH;
