@@ -145,19 +145,13 @@ function getOrCreate(sessionId: string): { term: Terminal; fit: FitAddon; search
   });
 
   // Keyboard → PTY
-  // Only clear notifiedIdle on Enter when the user actually typed real
-  // command text since the last Enter. Arrow keys (\x1b[A etc.), Tab
-  // auto-complete, and Ctrl+ combos all arrive via onData too, and counting
-  // them as "input" caused spurious unread bumps when the user just hit
-  // arrows + Enter to walk history and switched tabs.
-  let sawInputSinceEnter = false;
+  // Enter always clears notifiedIdle — whether the command was typed,
+  // pasted, or recalled via arrow keys, the next idle should be allowed
+  // to bump. The "blank Enter shouldn't notify" guard moved to the idle
+  // detector (it checks lastPreview, which stays empty when only a prompt
+  // was emitted).
   term.onData((data) => {
-    if (data === "\r") {
-      if (sawInputSinceEnter) notifiedIdle[sessionId] = false;
-      sawInputSinceEnter = false;
-    } else if (!data.startsWith("\x1b") && data !== "\x7f") {
-      sawInputSinceEnter = true;
-    }
+    if (data === "\r") notifiedIdle[sessionId] = false;
     invoke("write_session", { id: sessionId, data });
   });
 

@@ -193,7 +193,14 @@ export default function App() {
         if (target.kind !== "agent") {
           const stripped = stripAnsi(data);
           if (stripped && stripped.trim()) {
-            updates.lastPreview = (target.lastPreview + stripped).slice(-120);
+            // Show the last command-output line, skipping shell prompts
+            // (PowerShell "PS path> ", bash "user@host:~$ ", zsh "% ").
+            // If only prompts remain (blank Enter, no command), leave the
+            // preview empty so the sidebar falls back to showing cwd.
+            const lines = stripped.split(/\r?\n/).filter(l => l.trim());
+            const nonPrompt = lines.filter(l => !/.+[>$%]\s*$/.test(l));
+            const lastLine = nonPrompt[nonPrompt.length - 1] || "";
+            updates.lastPreview = lastLine.slice(0, 60);
           }
         }
         if (Object.keys(updates).length === 0) return prev;
@@ -350,7 +357,10 @@ export default function App() {
         // see notifiedIdle=true, return bump=false, and clobber unread.
         // The flag is set in the [sessions] useEffect below.
         const isActive = s.id === activeIdRef.current;
-        const bump = !isActive && s.kind !== "agent" && !notifiedIdle[s.id];
+        // Require a non-empty preview (i.e. the shell actually emitted
+        // command output, not just a prompt redraw) so blank Enter doesn't
+        // notify. notifiedIdle is cleared on every Enter in XtermPane.onData.
+        const bump = !isActive && s.kind !== "agent" && !notifiedIdle[s.id] && !!s.lastPreview;
         return {
           ...s,
           status: "idle" as const,
