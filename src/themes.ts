@@ -52,8 +52,8 @@ export function deriveUI(t: TerminalTheme) {
   // fg/bg pair) and keep terminal-palette-driven values for dark mode.
   const textStrong = isLight ? "#1f2328" : t.brightWhite;
   const textMain   = isLight ? "#424a53" : t.foreground;
-  const textDim    = isLight ? "#6e7781" : t.brightBlack;
-  const textMute   = isLight ? "#8c959f" : lighten(t.brightBlack, -20);
+  const textDim    = isLight ? "#6e7781" : lighten(t.brightBlack, 30);
+  const textMute   = isLight ? "#8c959f" : lighten(t.brightBlack, 15);
   // Avatar tiles. Terminal ANSI colors in a light palette are picked to be
   // readable on white *as text* (so they skew dark) which produces muddy
   // blocks behind a 36px tile. On light mode we hardcode the chatterm-dark
